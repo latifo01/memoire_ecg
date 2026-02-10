@@ -24,10 +24,10 @@ def download_physionet_record(db_name, record_name):
         wfdb.dl_database(db_name, data_dir, [record_name])
     return local_path
 
-def load_ecg_signal(record_path, channel=0, duration=12):
+def load_ecg_signal(record_path, channel=0):
     """Load ECG signal from the specified record."""
     record = wfdb.rdrecord(record_path, channels=[channel])
-    # Get only first 12 seconds (3600 samples) as in the paper
+    # 10 seconds at 360Hz = 3600 samples (paper specification)
     samples = min(3600, len(record.p_signal))
     signal_data = record.p_signal[:samples, 0]
     fs = record.fs
@@ -109,29 +109,40 @@ def denoise_pca(beats, n_components=5):
     return reconstructed_beats
 
 
-def denoise_kpca(beats, kernel='rbf', gamma=None, degree=3):
-    X = np.array(beats)
-    #normalize the data 
-    X = (X - np.mean(X, axis=0)) 
-    
-    
+def denoise_dwt(signal_data, wavelet='sym8', level=None):
+    """Denoise signal using DWT."""
+    max_level = pywt.dwt_max_level(len(signal_data), pywt.Wavelet(wavelet).dec_len)
+    level = min(8, max_level) if level is None else min(level, max_level)
+    coeffs = pywt.wavedec(signal_data, wavelet, level=level)
+    # sqtwolog threshold as in paper
+    sigma = np.median(np.abs(coeffs[-1])) / 0.6745
+    threshold = sigma * np.sqrt(2 * np.log(len(signal_data)))
+    denoised_coeffs = [coeffs[0]]
+    for c in coeffs[1:]:
+        denoised_coeffs.append(pywt.threshold(c, threshold, mode='hard'))
+    return pywt.waverec(denoised_coeffs, wavelet)[:len(signal_data)]
 
-    # Préparation dynamique des arguments
+
+def denoise_kpca(beats, kernel='rbf', n_components=6, gamma=0.01, degree=3):
+    """Denoise ECG beats using Kernel PCA."""
+    X = np.array(beats)
+    mean_beat = np.mean(X, axis=0)
+    X = X - mean_beat
+
     kpca_args = {
-        'n_components': X.shape[1],
+        'n_components': n_components,
         'kernel': kernel,
         'fit_inverse_transform': True
     }
 
-    if kernel == 'rbf' and gamma is not None:
+    if kernel == 'rbf':
         kpca_args['gamma'] = gamma
-    if kernel == 'poly' and degree is not None:
+    if kernel == 'poly':
         kpca_args['degree'] = degree
 
     kpca = KernelPCA(**kpca_args)
-
     X_kpca = kpca.fit_transform(X)
-    X_reconstructed = kpca.inverse_transform(X_kpca)
+    X_reconstructed = kpca.inverse_transform(X_kpca) + mean_beat
 
     return X_reconstructed
 
@@ -140,6 +151,11 @@ def reconstruct_signal(beats):
     # Flatten the matrix of beats into a single signal
     reconstructed = beats.flatten()
     return reconstructed
+
+def calculate_mse(original, denoised):
+    """Calculate Mean Squared Error (paper metric)."""
+    return mean_squared_error(original, denoised)
+
 
 def calculate_rmse(original, denoised):
     """Calculate Root Mean Squared Error."""
@@ -171,12 +187,5 @@ def plot_results(original, noisy, pca_denoised, kpca_denoised, title):
     
     plt.tight_layout()
     plt.show()
-    
-    
-    
-
-
-
-
 
 
