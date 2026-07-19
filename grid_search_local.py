@@ -5,11 +5,15 @@ from code_ecg import (
 )
 
 def grid_search_kpca(record_list, noise_list, snr_db=5,
-                     kernels=['rbf', 'poly'],
-                     n_components_list=[4, 6, 8],
-                     gammas=[0.001, 0.01, 0.1],
-                     degrees=[2, 3, 4]):
+                     kernels=None,
+                     n_components_list=None,
+                     gammas=None,
+                     degrees=None):
     """Grid search for optimal KPCA hyperparameters."""
+    kernels = kernels or ['rbf', 'poly']
+    n_components_list = n_components_list or [4, 6, 8]
+    gammas = gammas or [0.001, 0.01, 0.1]
+    degrees = degrees or [2, 3, 4]
     best_results = {}
 
     for record_name in record_list:
@@ -90,7 +94,8 @@ best_params = {
 
 
 if __name__ == "__main__":
-    records = ['100', '102', '103', '105', '111', '116', '122', '205']
+    # Held-out evaluation records are intentionally absent.
+    records = ['100', '102', '103', '105']
     noises = ['ma', 'em', 'wn']
 
     print("Running grid search...")

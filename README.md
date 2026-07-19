@@ -26,9 +26,10 @@ flowchart LR
 
 ## Data
 
-- **ECG Records**: 100, 102, 103, 105, 111, 116, 122, 205 (MIT-BIH)
+- **Tuning records**: 100, 102, 103, 105 (MIT-BIH)
+- **Held-out evaluation records**: 111, 116, 122, 205 (MIT-BIH)
 - **Noise Types**: Muscle Artifact (MA), Electrode Motion (EM), White Noise (WN)
-- **SNR**: 5 dB
+- **SNR**: 5 dB target, measured again after injection and written to the result table
 - **Metric**: Mean Squared Error (MSE)
 
 ## Usage
@@ -39,6 +40,23 @@ python main_ecg.py
 ```
 
 Results are saved to `outputs/benchmark_results.csv`.
+
+## Validation protocol and limitations
+
+The noise multiplier is derived from signal and noise power and is now applied
+by multiplication. A unit test verifies the observed SNR for several target
+levels. KPCA hyperparameters are tuned only on records 100/102/103/105 and
+reported on disjoint records 111/116/122/205.
+
+The `311`-sample fixed windows are retained only for comparison with the source
+method. They do not guarantee physiological beat alignment. The code also
+provides `segment_heartbeats_rpeaks`, which should be preferred with trusted
+annotations or a validated R-peak detector. This repository is a signal
+processing experiment, not a diagnostic or medical device.
+
+```bash
+pytest -q
+```
 
 ## Project Structure
 

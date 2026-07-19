@@ -5,7 +5,6 @@ from sklearn.decomposition import PCA, KernelPCA
 import wfdb
 import pywt
 import os
-import urllib.request
 from sklearn.metrics import mean_squared_error
 import math
 
@@ -33,13 +32,13 @@ def load_ecg_signal(record_path, channel=0):
     fs = record.fs
     return signal_data, fs
 
-def load_noise_signal(noise_type):
+def load_noise_signal(noise_type, random_state=42):
     """Load noise from NSTDB database."""
     if noise_type in ['ma', 'em']:
         noise_record = download_physionet_record('nstdb', 'em' if noise_type == 'em' else 'ma')
         noise_data, _ = load_ecg_signal(noise_record)
     else:  # white noise
-        noise_data = np.random.normal(0, 1, 3600)
+        noise_data = np.random.default_rng(random_state).normal(0, 1, 3600)
     return noise_data
 
 def preprocess_signal(signal_data, fs):
@@ -64,22 +63,47 @@ def preprocess_signal(signal_data, fs):
 
 def add_noise(signal, noise, snr_db):
     """Add noise to signal with specified SNR in dB."""
+    signal = np.asarray(signal, dtype=float)
+    noise = np.asarray(noise, dtype=float)
+    if signal.shape != noise.shape:
+        raise ValueError("signal and noise must have identical shapes")
     # Calculate signal power
     signal_power = np.mean(signal**2)
-    
+
     # Calculate noise power
     noise_power = np.mean(noise**2)
-    
-    # Calculate scaling factor for noise
+
+    if signal_power <= 0 or noise_power <= 0:
+        raise ValueError("signal and noise must both have positive power")
+
+    # k is the amplitude multiplier that produces the requested noise power.
     k = np.sqrt(signal_power / (noise_power * 10**(snr_db/10)))
-    
+
     # Scale noise and add to signal
-    scaled_noise = noise / k
-    
+    scaled_noise = noise * k
+
     return signal + scaled_noise
 
+
+def calculate_snr_db(clean, noisy):
+    """Measure observed SNR from a clean signal and its noisy counterpart."""
+    clean = np.asarray(clean, dtype=float)
+    noisy = np.asarray(noisy, dtype=float)
+    if clean.shape != noisy.shape:
+        raise ValueError("clean and noisy signals must have identical shapes")
+    noise_power = np.mean((noisy - clean) ** 2)
+    signal_power = np.mean(clean ** 2)
+    if signal_power <= 0 or noise_power <= 0:
+        raise ValueError("observed SNR requires positive signal and noise power")
+    return float(10 * np.log10(signal_power / noise_power))
+
 def segment_heartbeats(signal, fs, beat_length=311):
-    """Segment ECG signal into heartbeats."""
+    """Split into fixed windows for backwards-compatible paper comparison.
+
+    These windows are not physiologically aligned. Prefer
+    :func:`segment_heartbeats_rpeaks` when annotation or detected R peaks are
+    available.
+    """
  
     num_beats = len(signal) // beat_length
     beats = np.zeros((num_beats, beat_length))
@@ -91,6 +115,17 @@ def segment_heartbeats(signal, fs, beat_length=311):
             beats[i, :] = signal[start:end]
             
     return beats
+
+
+def segment_heartbeats_rpeaks(signal, r_peaks, before=100, after=211):
+    """Extract equal-length beats aligned on R peaks, skipping edge beats."""
+    signal = np.asarray(signal, dtype=float)
+    if before <= 0 or after <= 0:
+        raise ValueError("before and after must be positive")
+    beats = [signal[int(peak) - before:int(peak) + after]
+             for peak in r_peaks
+             if int(peak) - before >= 0 and int(peak) + after <= len(signal)]
+    return np.asarray(beats, dtype=float).reshape((-1, before + after))
 
 
 def denoise_pca(beats, n_components=5):
