@@ -5,11 +5,15 @@ from code_ecg import (
     download_physionet_record, load_ecg_signal, preprocess_signal,
     load_noise_signal, add_noise, segment_heartbeats,
     denoise_pca, denoise_kpca, denoise_dwt, reconstruct_signal,
-    calculate_mse, calculate_rmse
+    calculate_mse, calculate_rmse, calculate_snr_db
 )
+from pathlib import Path
 
 # Paper configuration
-PAPER_RECORDS = ['100', '102', '103', '105', '111', '116', '122', '205']
+# Hyperparameters are selected only on TUNING_RECORDS in grid_search_local.py.
+# The benchmark below reports disjoint, held-out records.
+TUNING_RECORDS = ['100', '102', '103', '105']
+EVALUATION_RECORDS = ['111', '116', '122', '205']
 NOISE_TYPES = ['ma', 'em', 'wn']
 SNR_DB = 5
 
@@ -18,7 +22,7 @@ def run_benchmark():
     """Run benchmark comparing DWT, PCA, and KPCA methods (paper Table I)."""
     results = []
 
-    for record_name in PAPER_RECORDS:
+    for record_name in EVALUATION_RECORDS:
         record_path = download_physionet_record('mitdb', record_name)
         signal_data, fs = load_ecg_signal(record_path)
         clean_signal = preprocess_signal(signal_data, fs)
@@ -28,6 +32,7 @@ def run_benchmark():
         for noise_type in NOISE_TYPES:
             noise_data = load_noise_signal(noise_type)[:len(clean_signal)]
             noisy_signal = add_noise(clean_signal, noise_data, SNR_DB)
+            observed_snr = calculate_snr_db(clean_signal, noisy_signal)
             noisy_beats = segment_heartbeats(noisy_signal, fs)
             noisy_flat = reconstruct_signal(noisy_beats)
 
@@ -46,6 +51,8 @@ def run_benchmark():
             results.append({
                 'record': record_name,
                 'noise': noise_type,
+                'target_snr_db': SNR_DB,
+                'observed_snr_db': observed_snr,
                 'dwt_mse': dwt_mse,
                 'pca_mse': pca_mse,
                 'kpca_mse': kpca_mse
@@ -57,7 +64,7 @@ def run_benchmark():
 
 
 def plot_denoising_comparison(record_name='103', noise_type='ma'):
-    """Generate comparison plot for a specific record (paper Fig. 3)."""
+    """Generate a comparison plot for a specific record."""
     record_path = download_physionet_record('mitdb', record_name)
     signal_data, fs = load_ecg_signal(record_path)
     clean_signal = preprocess_signal(signal_data, fs)
@@ -95,6 +102,7 @@ def plot_denoising_comparison(record_name='103', noise_type='ma'):
     axes[3].set_ylabel('Amplitude')
 
     plt.tight_layout()
+    Path('outputs').mkdir(exist_ok=True)
     plt.savefig(f'outputs/comparison_{record_name}_{noise_type}.png', dpi=150)
     plt.show()
 
@@ -103,8 +111,8 @@ if __name__ == "__main__":
     print("Record\tNoise\tDWT_MSE\tPCA_MSE\tKPCA_MSE")
     print("-" * 50)
     df = run_benchmark()
+    Path('outputs').mkdir(exist_ok=True)
     df.to_csv('outputs/benchmark_results.csv', index=False)
     print("\nResults saved to outputs/benchmark_results.csv")
 
-    # Generate comparison plot for record 103 with MA noise (paper example)
-    plot_denoising_comparison('103', 'ma')
+    plot_denoising_comparison(EVALUATION_RECORDS[0], 'ma')
